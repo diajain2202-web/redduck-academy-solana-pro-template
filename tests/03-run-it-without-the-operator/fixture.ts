@@ -25,7 +25,6 @@ export interface RewardsFixture {
   context: ProgramTestContext;
   program: Program<OperatorFree>;
   payer: Keypair;
-  bot: Keypair;
   oracle: Keypair;
   user: Keypair;
   stranger: Keypair;
@@ -40,7 +39,8 @@ export interface RewardsFixture {
 export const setupRewards = async (): Promise<RewardsFixture> => {
   const { context, program, accounts } = await initBankrun(idl as OperatorFree);
   const payer = context.payer;
-  const [bot, oracle, user, stranger] = accounts;
+  const [user, stranger] = accounts;
+  const oracle = Keypair.generate();
 
   const config = findPDA(["config"], program)[0];
   const vault = findPDA(["vault"], program)[0];
@@ -98,7 +98,6 @@ export const setupRewards = async (): Promise<RewardsFixture> => {
     context,
     program,
     payer,
-    bot,
     oracle,
     user,
     stranger,

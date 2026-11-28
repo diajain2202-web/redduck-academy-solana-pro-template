@@ -1,16 +1,57 @@
 import { assert } from "chai";
 import { BN } from "@coral-xyz/anchor";
-import { LAMPORTS_PER_SOL } from "@solana/web3.js";
+import {
+  Ed25519Program,
+  Keypair,
+  LAMPORTS_PER_SOL,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
+} from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 import {
   expectReverted,
   getTime,
   oneToken,
+  sendIxs,
   toBN,
   tokenBalance,
 } from "../helpers";
 import { MAX_PRICE_AGE, RewardsFixture, setupRewards } from "./fixture";
-import { accrue, buy, claim, setPrice } from "./actions";
+import { accrue, buy, claim } from "./actions";
+
+const signedPriceMessage = (price: BN, publishTime: BN) =>
+  Buffer.concat([
+    price.toArrayLike(Buffer, "le", 8),
+    publishTime.toArrayLike(Buffer, "le", 8),
+  ]);
+
+const submitSignedPrice = async (
+  env: RewardsFixture,
+  price: BN,
+  publishTime: BN,
+  oracle: Keypair,
+) => {
+  const message = signedPriceMessage(price, publishTime);
+  const ed25519Instruction = Ed25519Program.createInstructionWithPrivateKey({
+    privateKey: oracle.secretKey,
+    message,
+  });
+  const setPriceInstruction = await env.program.methods
+    .setPrice()
+    .accountsPartial({
+      caller: env.stranger.publicKey,
+      config: env.config,
+      instructions: SYSVAR_INSTRUCTIONS_PUBKEY,
+    })
+    .instruction();
+
+  await sendIxs(
+    env.context,
+    [env.stranger],
+    ed25519Instruction,
+    setPriceInstruction,
+  );
+};
 
 describe("03-run-it-without-the-operator", () => {
   let env: RewardsFixture;
@@ -26,7 +67,7 @@ describe("03-run-it-without-the-operator", () => {
     );
     assert.notEqual(
       env.stranger.publicKey.toBase58(),
-      env.bot.publicKey.toBase58(),
+      env.oracle.publicKey.toBase58(),
     );
     await accrue(env, env.user.publicKey, oneToken().muln(1_000));
     await claim(
@@ -78,8 +119,9 @@ describe("03-run-it-without-the-operator", () => {
   });
 
   it("trades from a fresh signed oracle price without a bot transaction", async () => {
-    // one whole token costs 0.01 SOL
-    await setPrice(env, toBN(LAMPORTS_PER_SOL / 100));
+    const price = toBN(LAMPORTS_PER_SOL / 100);
+    const publishTime = new BN((await getTime(env.context)).toString());
+    await submitSignedPrice(env, price, publishTime, env.oracle);
     await buy(
       env,
       env.stranger,
@@ -98,7 +140,26 @@ describe("03-run-it-without-the-operator", () => {
     );
     await expectReverted(
       { revertedWith: { message: "0x1778" } },
-      setPrice(env, toBN(LAMPORTS_PER_SOL / 100), env.stranger, staleTime),
+      submitSignedPrice(
+        env,
+        toBN(LAMPORTS_PER_SOL / 100),
+        staleTime,
+        env.oracle,
+      ),
+    );
+  });
+
+  it("rejects a valid price message signed by a non-oracle key", async () => {
+    const wrongOracle = Keypair.generate();
+    const publishTime = new BN((await getTime(env.context)).toString());
+    await expectReverted(
+      { revertedWith: { message: "0x1774" } },
+      submitSignedPrice(
+        env,
+        toBN(LAMPORTS_PER_SOL / 100),
+        publishTime,
+        wrongOracle,
+      ),
     );
   });
 });

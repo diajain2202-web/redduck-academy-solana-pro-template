@@ -1,13 +1,8 @@
 import { BN } from "@coral-xyz/anchor";
-import {
-  Ed25519Program,
-  Keypair,
-  PublicKey,
-  SYSVAR_INSTRUCTIONS_PUBKEY,
-} from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
-import { getTime, sendIxs } from "../helpers";
+import { sendIxs } from "../helpers";
 import { RewardsFixture } from "./fixture";
 
 export const accrue = async (
@@ -43,34 +38,6 @@ export const claim = async (
     })
     .instruction();
   await sendIxs(env.context, [caller], ix);
-};
-
-export const setPrice = async (
-  env: RewardsFixture,
-  price: BN,
-  caller: Keypair = env.stranger,
-  publishTime?: BN,
-  oracle: Keypair = env.oracle,
-) => {
-  const timestamp =
-    publishTime ?? new BN((await getTime(env.context)).toString());
-  const message = Buffer.concat([
-    price.toArrayLike(Buffer, "le", 8),
-    timestamp.toArrayLike(Buffer, "le", 8),
-  ]);
-  const signatureCheck = Ed25519Program.createInstructionWithPrivateKey({
-    privateKey: oracle.secretKey,
-    message,
-  });
-  const ix = await env.program.methods
-    .setPrice()
-    .accountsPartial({
-      caller: caller.publicKey,
-      config: env.config,
-      instructions: SYSVAR_INSTRUCTIONS_PUBKEY,
-    })
-    .instruction();
-  await sendIxs(env.context, [caller], signatureCheck, ix);
 };
 
 export const buy = async (

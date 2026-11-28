@@ -2,8 +2,51 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::sysvar::instructions::{
     load_current_index_checked, load_instruction_at_checked, ID as INSTRUCTIONS_SYSVAR_ID,
 };
+use anchor_lang::solana_program::{ed25519_program, instruction::Instruction};
 
-use crate::{parse_ed25519, Config, RewardsError};
+use crate::{Config, RewardsError};
+
+struct Ed25519Signed {
+    pubkey: Pubkey,
+    message: Vec<u8>,
+}
+
+fn parse_ed25519(ix: &Instruction) -> Result<Ed25519Signed> {
+    require_keys_eq!(ix.program_id, ed25519_program::ID, RewardsError::NotEd25519);
+    let data = &ix.data;
+    require!(
+        data.len() >= 16 && data[0] == 1,
+        RewardsError::MalformedEd25519
+    );
+
+    let u16_at = |index: usize| u16::from_le_bytes([data[index], data[index + 1]]) as usize;
+    let (signature_instruction, public_key_offset, public_key_instruction) =
+        (u16_at(4), u16_at(6), u16_at(8));
+    let (message_offset, message_size, message_instruction) = (u16_at(10), u16_at(12), u16_at(14));
+    require!(
+        signature_instruction == u16::MAX as usize
+            && public_key_instruction == u16::MAX as usize
+            && message_instruction == u16::MAX as usize,
+        RewardsError::MalformedEd25519
+    );
+    let public_key_end = public_key_offset
+        .checked_add(32)
+        .ok_or(RewardsError::MalformedEd25519)?;
+    let message_end = message_offset
+        .checked_add(message_size)
+        .ok_or(RewardsError::MalformedEd25519)?;
+    require!(
+        data.len() >= public_key_end && data.len() >= message_end,
+        RewardsError::MalformedEd25519
+    );
+
+    let mut pubkey = [0u8; 32];
+    pubkey.copy_from_slice(&data[public_key_offset..public_key_end]);
+    Ok(Ed25519Signed {
+        pubkey: Pubkey::new_from_array(pubkey),
+        message: data[message_offset..message_end].to_vec(),
+    })
+}
 
 /// A caller supplies the oracle's signed (price, publish_time) update in the same transaction.
 #[derive(Accounts)]
