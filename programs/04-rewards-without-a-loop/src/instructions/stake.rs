@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{transfer_checked, Mint, Token, TokenAccount, TransferChecked};
 
-use crate::{Pool, PoolError, Staker};
+use crate::{settle_staker, Pool, PoolError, Staker};
 
 #[derive(Accounts)]
 pub struct Stake<'info> {
@@ -28,6 +28,14 @@ pub struct Stake<'info> {
 }
 
 pub fn stake(ctx: Context<Stake>, amount: u64) -> Result<()> {
+    let reward_per_token = ctx.accounts.pool.reward_per_token;
+    let staker = &mut ctx.accounts.staker;
+    staker.owner = ctx.accounts.owner.key();
+    staker.bump = ctx.bumps.staker;
+
+    // Settle accrued rewards on the existing stake before increasing it.
+    settle_staker(staker, reward_per_token)?;
+
     transfer_checked(
         CpiContext::new(
             ctx.accounts.token_program.to_account_info(),
@@ -41,9 +49,7 @@ pub fn stake(ctx: Context<Stake>, amount: u64) -> Result<()> {
         amount,
         ctx.accounts.mint.decimals,
     )?;
-    let staker = &mut ctx.accounts.staker;
-    staker.owner = ctx.accounts.owner.key();
-    staker.bump = ctx.bumps.staker;
+
     staker.stake = staker
         .stake
         .checked_add(amount)

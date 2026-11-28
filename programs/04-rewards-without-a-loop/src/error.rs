@@ -8,6 +8,4 @@ pub enum PoolError {
     InsufficientStake,
     #[msg("Nothing is staked, the reward has nobody to go to")]
     NothingStaked,
-    #[msg("A remaining account is not a staker of this pool")]
-    NotAStaker,
 }

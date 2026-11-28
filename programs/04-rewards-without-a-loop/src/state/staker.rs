@@ -5,7 +5,9 @@ use anchor_lang::prelude::*;
 pub struct Staker {
     pub owner: Pubkey,
     pub stake: u64,
-    /// Rewards credited by `add_rewards` and not yet claimed.
+    /// Snapshot of `pool.reward_per_token` when this staker was last settled.
+    pub reward_per_token_paid: u128,
+    /// Rewards already settled on prior actions and not yet claimed.
     pub pending: u64,
     pub bump: u8,
 }

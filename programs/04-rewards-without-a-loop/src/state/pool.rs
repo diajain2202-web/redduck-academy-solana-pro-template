@@ -6,5 +6,7 @@ pub struct Pool {
     pub admin: Pubkey,
     pub mint: Pubkey,
     pub total_staked: u64,
+    /// Cumulative rewards distributed per staked base unit, scaled by 10^18.
+    pub reward_per_token: u128,
     pub bump: u8,
 }

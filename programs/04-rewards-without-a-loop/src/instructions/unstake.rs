@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{transfer_checked, Mint, Token, TokenAccount, TransferChecked};
 
-use crate::{Pool, PoolError, Staker};
+use crate::{settle_staker, Pool, PoolError, Staker};
 
 #[derive(Accounts)]
 pub struct Unstake<'info> {
@@ -20,8 +20,13 @@ pub struct Unstake<'info> {
 }
 
 pub fn unstake(ctx: Context<Unstake>, amount: u64) -> Result<()> {
+    let reward_per_token = ctx.accounts.pool.reward_per_token;
     let staker = &mut ctx.accounts.staker;
     require!(staker.stake >= amount, PoolError::InsufficientStake);
+
+    // Settle accrued rewards on the existing stake before reducing it.
+    settle_staker(staker, reward_per_token)?;
+
     staker.stake -= amount;
     let pool = &mut ctx.accounts.pool;
     pool.total_staked = pool
