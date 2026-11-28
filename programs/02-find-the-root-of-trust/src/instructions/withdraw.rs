@@ -8,12 +8,12 @@ use anchor_spl::token::{transfer_checked, Mint, Token, TokenAccount, TransferChe
 
 use crate::{Config, VaultError};
 
-struct Ed25519Signed {
-    pubkey: Pubkey,
-    message: Vec<u8>,
+pub(crate) struct Ed25519Signed {
+    pub(crate) pubkey: Pubkey,
+    pub(crate) message: Vec<u8>,
 }
 
-fn parse_ed25519(ix: &Instruction) -> Result<Ed25519Signed> {
+pub(crate) fn parse_ed25519(ix: &Instruction) -> Result<Ed25519Signed> {
     require_keys_eq!(ix.program_id, ed25519_program::ID, VaultError::NotEd25519);
     let data = &ix.data;
     require!(
