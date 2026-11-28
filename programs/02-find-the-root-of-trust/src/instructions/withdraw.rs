@@ -1,7 +1,10 @@
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::sysvar::instructions::{
+    load_current_index_checked, load_instruction_at_checked, ID as INSTRUCTIONS_SYSVAR_ID,
+};
 use anchor_spl::token::{transfer_checked, Mint, Token, TokenAccount, TransferChecked};
 
-use crate::{load_instruction_unchecked, parse_ed25519, Allowlist, Config, VaultError};
+use crate::{parse_ed25519, Config, VaultError};
 
 #[derive(Accounts)]
 pub struct Withdraw<'info> {
@@ -9,15 +12,14 @@ pub struct Withdraw<'info> {
     pub caller: Signer<'info>,
     #[account(seeds = [b"config"], bump = config.bump)]
     pub config: Account<'info, Config>,
-    /// The keys allowed to sign a withdrawal.
-    pub allowlist: Account<'info, Allowlist>,
     #[account(address = config.mint)]
     pub mint: Account<'info, Mint>,
     #[account(mut, seeds = [b"vault"], bump)]
     pub vault: Account<'info, TokenAccount>,
     #[account(mut, token::mint = mint)]
     pub recipient_tokens: Account<'info, TokenAccount>,
-    /// CHECK: the instructions sysvar, read to find the signature check that ran before us.
+    /// CHECK: constrained to the canonical instructions sysvar before it is read.
+    #[account(address = INSTRUCTIONS_SYSVAR_ID)]
     pub instructions: UncheckedAccount<'info>,
     pub token_program: Program<'info, Token>,
 }
@@ -32,10 +34,16 @@ pub fn withdrawal_message(vault: &Pubkey, recipient_tokens: &Pubkey, amount: u64
 }
 
 pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
-    let signature_check = load_instruction_unchecked(0, &ctx.accounts.instructions)?;
+    let instructions_account = ctx.accounts.instructions.to_account_info();
+    let current_index = load_current_index_checked(&instructions_account)
+        .map_err(|_| error!(VaultError::MalformedSysvar))?;
+    require!(current_index > 0, VaultError::NotEd25519);
+    let signature_check =
+        load_instruction_at_checked((current_index - 1) as usize, &instructions_account)
+            .map_err(|_| error!(VaultError::MalformedSysvar))?;
     let signed = parse_ed25519(&signature_check)?;
     require!(
-        ctx.accounts.allowlist.keys.contains(&signed.pubkey),
+        ctx.accounts.config.oracle_keys.contains(&signed.pubkey),
         VaultError::KeyNotAllowed
     );
     let expected = withdrawal_message(

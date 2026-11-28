@@ -27,18 +27,18 @@ export const withdraw = async (
   amount: BN,
   recipientTokens: PublicKey,
   signer: Keypair = env.oracle,
-  allowlist: PublicKey = env.allowlist,
   instructions: PublicKey = SYSVAR_INSTRUCTIONS_PUBKEY,
+  signedMessage: Buffer = withdrawalMessage(env.vault, recipientTokens, amount),
 ) => {
   const signatureCheck = Ed25519Program.createInstructionWithPrivateKey({
     privateKey: signer.secretKey,
-    message: withdrawalMessage(env.vault, recipientTokens, amount),
+    message: signedMessage,
   });
   const ix = await env.program.methods
     .withdraw(amount)
     .accountsPartial({
       caller: env.payer.publicKey,
-      allowlist,
+      config: env.config,
       mint: env.mint,
       recipientTokens,
       instructions,

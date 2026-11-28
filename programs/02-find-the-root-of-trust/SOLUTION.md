@@ -1,17 +1,45 @@
 # Solution
 
-## The chain as you found it
+## The chain as found
 
-List the checks `withdraw` made in the given program, in order. For each one, name the account it depends on and say whether the caller could have created that account.
+`withdraw` read instruction zero from the caller-supplied `instructions` account with
+`load_instruction_unchecked`, then checked that its program ID was Ed25519. The loader only
+interpreted the account's bytes; it did not establish that the account was the instructions
+sysvar. A caller could create an ordinary account with a fabricated sysvar layout and claim that
+an arbitrary key had signed an arbitrary message.
+
+Next, `withdraw` checked the parsed key against `allowlist.keys`. Anchor verified that the
+allowlist was owned by this program, but `create_allowlist` let any signer create a
+program-owned allowlist containing any keys. Program ownership therefore did not make its
+contents trustworthy. Finally, the message was compared with the vault, recipient token account,
+and amount for this withdrawal. This bound the request to the purported signature, but did not
+prove that a real oracle signed it. The config was a PDA and supplied the mint and vault
+authority, but its original state did not hold or authenticate the allowed keys.
 
 ## Where the chain ended
 
-Which account did the whole chain depend on, and how did your exploit test fake it?
+The authorization chain ended at the caller-controlled instructions account and allowlist. The
+exploit test created an ordinary system-owned account containing a fabricated instructions-sysvar
+entry for an attacker key, created an allowlist containing that key, and withdrew successfully
+before the fix. After the fix, the same forged instructions account is rejected by the address
+constraint before its data is read.
 
 ## The root
 
-Which account is the root now, why can the caller not create it, and how does every other check in `withdraw` depend on it?
+The root is the `config` account at the program-derived address for the `b"config"` seed. During
+initialization, the program validates a nonempty, unique list of at most four oracle keys and
+stores it in this config. `withdraw` checks the Ed25519 instruction's parsed key against that
+list and checks its message against the actual vault, recipient token account, and requested
+amount. It also requires the instructions account to have the canonical Solana instructions
+sysvar address before using the checked sysvar loaders.
+
+The PDA prevents callers from substituting or creating a different config account at that
+address. It does not authenticate the first initializer: deployment must ensure that the
+intended administrator initializes the program with the intended oracle keys.
 
 ## One root for every instruction
 
-Which other instructions read the config, and how do they check it?
+`initialize` creates the config PDA and records its oracle keys, mint, and bump. `deposit`
+validates that same config PDA and constrains its mint to `config.mint`; `withdraw` validates
+the PDA and uses its oracle keys and mint. The caller-created `create_allowlist` instruction is
+no longer exposed by the program, so it cannot establish a second authorization root.
