@@ -34,3 +34,7 @@ Initialization and `accrue` still require the admin. Initialization establishes 
 and its oracle; `accrue` is the trusted source of reward liabilities, so arbitrary callers must
 not be able to mint pending rewards. Paying an already-accrued reward and bringing a signed
 price update are permissionless. There is no bot-only price instruction or bot field in config.
+The integration test makes the boundary executable: it attempts accrual with a newly generated
+non-admin wallet and expects rejection, then accrues as admin and claims with that same fresh
+wallet. The test funds that wallet and creates its token account inline, rather than relying on
+a fixture-provided caller.

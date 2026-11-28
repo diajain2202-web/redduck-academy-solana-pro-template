@@ -27,19 +27,17 @@ export interface RewardsFixture {
   payer: Keypair;
   oracle: Keypair;
   user: Keypair;
-  stranger: Keypair;
   config: PublicKey;
   vault: PublicKey;
   mint: PublicKey;
   userTokens: PublicKey;
-  strangerTokens: PublicKey;
   userAccount: (owner: PublicKey) => PublicKey;
 }
 
 export const setupRewards = async (): Promise<RewardsFixture> => {
   const { context, program, accounts } = await initBankrun(idl as OperatorFree);
   const payer = context.payer;
-  const [user, stranger] = accounts;
+  const [user] = accounts;
   const oracle = Keypair.generate();
 
   const config = findPDA(["config"], program)[0];
@@ -62,10 +60,6 @@ export const setupRewards = async (): Promise<RewardsFixture> => {
   await sendIxs(context, [payer], initIx);
 
   const userTokens = getAssociatedTokenAddressSync(mint, user.publicKey);
-  const strangerTokens = getAssociatedTokenAddressSync(
-    mint,
-    stranger.publicKey,
-  );
   await processTransaction(
     context,
     new Transaction().add(
@@ -81,12 +75,6 @@ export const setupRewards = async (): Promise<RewardsFixture> => {
         user.publicKey,
         mint,
       ),
-      createAssociatedTokenAccountInstruction(
-        payer.publicKey,
-        strangerTokens,
-        stranger.publicKey,
-        mint,
-      ),
     ),
     [payer],
   );
@@ -100,12 +88,10 @@ export const setupRewards = async (): Promise<RewardsFixture> => {
     payer,
     oracle,
     user,
-    stranger,
     config,
     vault,
     mint,
     userTokens,
-    strangerTokens,
     userAccount,
   };
 };
