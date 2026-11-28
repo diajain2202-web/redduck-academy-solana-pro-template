@@ -1,10 +1,46 @@
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::ed25519_program;
+use anchor_lang::solana_program::instruction::Instruction;
 use anchor_lang::solana_program::sysvar::instructions::{
     load_current_index_checked, load_instruction_at_checked, ID as INSTRUCTIONS_SYSVAR_ID,
 };
 use anchor_spl::token::{transfer_checked, Mint, Token, TokenAccount, TransferChecked};
 
-use crate::{parse_ed25519, Config, VaultError};
+use crate::{Config, VaultError};
+
+struct Ed25519Signed {
+    pubkey: Pubkey,
+    message: Vec<u8>,
+}
+
+fn parse_ed25519(ix: &Instruction) -> Result<Ed25519Signed> {
+    require_keys_eq!(ix.program_id, ed25519_program::ID, VaultError::NotEd25519);
+    let data = &ix.data;
+    require!(
+        data.len() >= 16 && data[0] == 1,
+        VaultError::MalformedEd25519
+    );
+    let u16_at = |index: usize| u16::from_le_bytes([data[index], data[index + 1]]) as usize;
+    let (signature_instruction, public_key_offset, public_key_instruction) =
+        (u16_at(4), u16_at(6), u16_at(8));
+    let (message_offset, message_size, message_instruction) = (u16_at(10), u16_at(12), u16_at(14));
+    require!(
+        signature_instruction == 0xffff
+            && public_key_instruction == 0xffff
+            && message_instruction == 0xffff,
+        VaultError::MalformedEd25519
+    );
+    require!(
+        data.len() >= public_key_offset + 32 && data.len() >= message_offset + message_size,
+        VaultError::MalformedEd25519
+    );
+    let mut pubkey = [0u8; 32];
+    pubkey.copy_from_slice(&data[public_key_offset..public_key_offset + 32]);
+    Ok(Ed25519Signed {
+        pubkey: Pubkey::from(pubkey),
+        message: data[message_offset..message_offset + message_size].to_vec(),
+    })
+}
 
 #[derive(Accounts)]
 pub struct Withdraw<'info> {
@@ -14,7 +50,13 @@ pub struct Withdraw<'info> {
     pub config: Account<'info, Config>,
     #[account(address = config.mint)]
     pub mint: Account<'info, Mint>,
-    #[account(mut, seeds = [b"vault"], bump)]
+    #[account(
+        mut,
+        seeds = [b"vault"],
+        bump,
+        token::mint = mint,
+        token::authority = config,
+    )]
     pub vault: Account<'info, TokenAccount>,
     #[account(mut, token::mint = mint)]
     pub recipient_tokens: Account<'info, TokenAccount>,

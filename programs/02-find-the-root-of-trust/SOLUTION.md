@@ -21,8 +21,10 @@ authority, but its original state did not hold or authenticate the allowed keys.
 The authorization chain ended at the caller-controlled instructions account and allowlist. The
 exploit test created an ordinary system-owned account containing a fabricated instructions-sysvar
 entry for an attacker key, created an allowlist containing that key, and withdrew successfully
-before the fix. After the fix, the same forged instructions account is rejected by the address
-constraint before its data is read.
+before the fix. The regression retains the forged sysvar bytes and demonstrates that the original
+program-ID, allowlist-membership, and message checks accepted them. The fixed integration test
+then confirms that the forged instructions account is rejected by the address constraint before
+its data is read.
 
 ## The root
 
@@ -40,6 +42,9 @@ intended administrator initializes the program with the intended oracle keys.
 ## One root for every instruction
 
 `initialize` creates the config PDA and records its oracle keys, mint, and bump. `deposit`
-validates that same config PDA and constrains its mint to `config.mint`; `withdraw` validates
-the PDA and uses its oracle keys and mint. The caller-created `create_allowlist` instruction is
-no longer exposed by the program, so it cannot establish a second authorization root.
+validates that same config PDA and constrains the vault token account to that config as its
+authority and to the configured mint; `withdraw` validates the PDA and the same vault
+constraints, then uses its oracle keys and mint. A deposit regression supplies a different,
+program-owned config-shaped account and confirms the PDA seed constraint rejects it. The
+caller-created `create_allowlist` instruction is no longer exposed by the program, so it cannot
+establish a second authorization root.
