@@ -5,7 +5,6 @@ import {
   Keypair,
   PublicKey,
   SystemProgram,
-  TransactionInstruction,
 } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
@@ -54,37 +53,29 @@ describe("02-find-the-root-of-trust", () => {
     );
   });
 
-  it("executes the original vulnerable withdrawal with a fake sysvar and allowlist", async () => {
+  it("rejects the original forged-sysvar and fake-allowlist exploit", async () => {
     const attacker = Keypair.generate();
     const amount = oneToken();
     const message = withdrawalMessage(env.vault, env.payerTokens, amount);
-    const forgedSysvar = fakeInstructionsSysvar(attacker.publicKey, message);
     const fakeInstructions = Keypair.generate().publicKey;
-    const fakeAllowlist = Keypair.generate();
-    const createAllowlist = new TransactionInstruction({
-      programId: env.program.programId,
-      keys: [
-        { pubkey: env.payer.publicKey, isSigner: true, isWritable: true },
-        { pubkey: fakeAllowlist.publicKey, isSigner: true, isWritable: true },
-        {
-          pubkey: SystemProgram.programId,
-          isSigner: false,
-          isWritable: false,
-        },
-      ],
-      data: Buffer.concat([
-        createHash("sha256")
-          .update("global:legacy_create_allowlist")
-          .digest()
-          .subarray(0, 8),
-        Buffer.from([1, 0, 0, 0]),
-        attacker.publicKey.toBuffer(),
-      ]),
+    const fakeAllowlist = Keypair.generate().publicKey;
+    const allowlistData = Buffer.alloc(8 + 32 + 4 + 32);
+    createHash("sha256")
+      .update("account:Allowlist")
+      .digest()
+      .copy(allowlistData, 0, 0, 8);
+    env.payer.publicKey.toBuffer().copy(allowlistData, 8);
+    allowlistData.writeUInt32LE(1, 40);
+    attacker.publicKey.toBuffer().copy(allowlistData, 44);
+    env.context.setAccount(fakeAllowlist, {
+      lamports: 1_000_000_000,
+      data: allowlistData,
+      owner: env.program.programId,
+      executable: false,
     });
-    await sendIxs(env.context, [env.payer, fakeAllowlist], createAllowlist);
     env.context.setAccount(fakeInstructions, {
       lamports: 1_000_000_000,
-      data: forgedSysvar,
+      data: fakeInstructionsSysvar(attacker.publicKey, message),
       owner: SystemProgram.programId,
       executable: false,
     });
@@ -93,36 +84,32 @@ describe("02-find-the-root-of-trust", () => {
       privateKey: attacker.secretKey,
       message,
     });
-    const legacyData = Buffer.concat([
-      createHash("sha256")
-        .update("global:legacy_withdraw")
-        .digest()
-        .subarray(0, 8),
-      amount.toArrayLike(Buffer, "le", 8),
-    ]);
-    const legacyWithdraw = new TransactionInstruction({
-      programId: env.program.programId,
-      keys: [
-        { pubkey: env.payer.publicKey, isSigner: true, isWritable: false },
-        { pubkey: env.config, isSigner: false, isWritable: false },
-        {
-          pubkey: fakeAllowlist.publicKey,
-          isSigner: false,
-          isWritable: false,
-        },
-        { pubkey: env.mint, isSigner: false, isWritable: false },
-        { pubkey: env.vault, isSigner: false, isWritable: true },
-        { pubkey: env.payerTokens, isSigner: false, isWritable: true },
-        { pubkey: fakeInstructions, isSigner: false, isWritable: false },
-        { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-      ],
-      data: legacyData,
+    const withdrawIx = await env.program.methods
+      .withdraw(amount)
+      .accountsPartial({
+        caller: env.payer.publicKey,
+        config: env.config,
+        mint: env.mint,
+        recipientTokens: env.payerTokens,
+        instructions: fakeInstructions,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .instruction();
+    withdrawIx.keys.push({
+      pubkey: fakeAllowlist,
+      isSigner: false,
+      isWritable: false,
     });
 
     const before = await tokenBalance(env.context, env.payerTokens);
-    await sendIxs(env.context, [env.payer], signatureCheck, legacyWithdraw);
-    const after = await tokenBalance(env.context, env.payerTokens);
-    assert.equal((after - before).toString(), amount.toString());
+    await expectReverted(
+      { revertedWith: { message: "0x7dc" } },
+      sendIxs(env.context, [env.payer], signatureCheck, withdrawIx),
+    );
+    assert.equal(
+      (await tokenBalance(env.context, env.payerTokens)).toString(),
+      before.toString(),
+    );
   });
 
   it("rejects a forged instructions account and caller-chosen signing key", async () => {

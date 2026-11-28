@@ -6,7 +6,7 @@
   "scripts": {
     "build": "anchor build",
     "test": "anchor build && ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.test.ts",
-    "test:findTheRootOfTrust": "anchor build -p oracle_vault -- --features legacy-test && ts-mocha -p ./tsconfig.json -t 1000000 tests/02-find-the-root-of-trust/*.test.ts",
+    "test:findTheRootOfTrust": "anchor build -p oracle_vault && ts-mocha -p ./tsconfig.json -t 1000000 tests/02-find-the-root-of-trust/*.test.ts",
     "test:runItWithoutTheOperator": "anchor build -p operator_free && ts-mocha -p ./tsconfig.json -t 1000000 tests/03-run-it-without-the-operator/*.test.ts",
     "test:rewardsWithoutALoop": "anchor build -p lazy_pool && ts-mocha -p ./tsconfig.json -t 1000000 tests/04-rewards-without-a-loop/*.test.ts",
     "test:orderbookWithLocalChecks": "anchor build -p local_book && ts-mocha -p ./tsconfig.json -t 1000000 tests/05-orderbook-with-local-checks/*.test.ts",
