@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{transfer_checked, Mint, Token, TokenAccount, TransferChecked};
 
-use crate::{Config, Entry, Round, RoundError};
+use crate::{Config, Entry, Round, RoundError, SETTLE_GRACE_SECONDS};
 
 #[derive(Accounts)]
 pub struct Settle<'info> {
@@ -24,10 +24,14 @@ pub struct Settle<'info> {
 pub fn settle(ctx: Context<Settle>) -> Result<()> {
     let round = &mut ctx.accounts.round;
     require!(!round.settled, RoundError::AlreadySettled);
-    require!(
-        Clock::get()?.unix_timestamp >= round.deadline,
-        RoundError::RoundNotEnded
-    );
+    let now = Clock::get()?.unix_timestamp;
+    require!(now >= round.deadline, RoundError::RoundNotEnded);
+    let settle_deadline = round
+        .deadline
+        .checked_add(SETTLE_GRACE_SECONDS)
+        .ok_or(RoundError::MathOverflow)?;
+    require!(now < settle_deadline, RoundError::SettleWindowExpired);
+
     round.settled = true;
     let seeds: &[&[u8]] = &[b"config", &[ctx.accounts.config.bump]];
     transfer_checked(
