@@ -17,14 +17,42 @@ pub struct PlaceOrder<'info> {
     pub token_program: Program<'info, Token>,
 }
 
-/// Places an order. `hint` is the cell the new order should go after, or `None` for the head.
-/// The given program ignores the hint and walks the list from the head instead.
+/// Places an order at the position specified by `hint` (`Some(cell)` to insert after `cell`,
+/// or `None` to insert at the head), validating only the local neighbors in O(1).
 pub fn place_order(
     ctx: Context<PlaceOrder>,
     price: u64,
     size: u64,
-    _hint: Option<u16>,
+    hint: Option<u16>,
 ) -> Result<()> {
+    let after = {
+        let book = ctx.accounts.book.load()?;
+        require!(book.free_head != NONE, BookError::BookFull);
+
+        match hint {
+            None => {
+                if book.head != NONE {
+                    let head = book.cell(book.head).ok_or(BookError::BadHint)?;
+                    require!(head.alive == 1, BookError::BadHint);
+                    require!(head.price < price, BookError::BadHint);
+                }
+                NONE
+            }
+            Some(prev_idx) => {
+                let prev = book.cell(prev_idx).ok_or(BookError::BadHint)?;
+                require!(prev.alive == 1, BookError::BadHint);
+                require!(prev.price >= price, BookError::BadHint);
+
+                if prev.next != NONE {
+                    let next = book.cell(prev.next).ok_or(BookError::BadHint)?;
+                    require!(next.alive == 1, BookError::BadHint);
+                    require!(next.price < price, BookError::BadHint);
+                }
+                prev_idx
+            }
+        }
+    };
+
     transfer_checked(
         CpiContext::new(
             ctx.accounts.token_program.to_account_info(),
@@ -43,15 +71,6 @@ pub fn place_order(
     let cell = book.free_head;
     require!(cell != NONE, BookError::BookFull);
     book.free_head = book.cells[cell as usize].next;
-
-    // Walk from the head until the next order is cheaper than the new one. Older orders at the
-    // same price stay in front. This is the O(n) part.
-    let mut after = NONE;
-    let mut cursor = book.head;
-    while cursor != NONE && book.cells[cursor as usize].price >= price {
-        after = cursor;
-        cursor = book.cells[cursor as usize].next;
-    }
 
     link(
         &mut book,
