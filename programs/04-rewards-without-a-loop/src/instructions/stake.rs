@@ -1,7 +1,9 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{transfer_checked, Mint, Token, TokenAccount, TransferChecked};
 
-use crate::{settle_staker, Pool, PoolError, Staker};
+use crate::{Pool, PoolError, Staker};
+
+const REWARD_PRECISION: u128 = 1_000_000_000_000_000_000;
 
 #[derive(Accounts)]
 pub struct Stake<'info> {
@@ -34,7 +36,21 @@ pub fn stake(ctx: Context<Stake>, amount: u64) -> Result<()> {
     staker.bump = ctx.bumps.staker;
 
     // Settle accrued rewards on the existing stake before increasing it.
-    settle_staker(staker, reward_per_token)?;
+    let delta = reward_per_token
+        .checked_sub(staker.reward_per_token_paid)
+        .ok_or(PoolError::MathOverflow)?;
+    if delta > 0 && staker.stake > 0 {
+        let earned = delta
+            .checked_mul(staker.stake as u128)
+            .ok_or(PoolError::MathOverflow)?
+            / REWARD_PRECISION;
+        let earned_u64 = u64::try_from(earned).map_err(|_| PoolError::MathOverflow)?;
+        staker.pending = staker
+            .pending
+            .checked_add(earned_u64)
+            .ok_or(PoolError::MathOverflow)?;
+    }
+    staker.reward_per_token_paid = reward_per_token;
 
     transfer_checked(
         CpiContext::new(

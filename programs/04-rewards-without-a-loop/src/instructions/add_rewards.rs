@@ -1,7 +1,9 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{transfer_checked, Mint, Token, TokenAccount, TransferChecked};
 
-use crate::{Pool, PoolError, REWARD_PRECISION};
+use crate::{Pool, PoolError};
+
+const REWARD_PRECISION: u128 = 1_000_000_000_000_000_000;
 
 /// A reward arrives and updates the pool's cumulative reward-per-token accumulator in O(1),
 /// without touching any staker accounts. Any remaining accounts passed by callers are ignored.

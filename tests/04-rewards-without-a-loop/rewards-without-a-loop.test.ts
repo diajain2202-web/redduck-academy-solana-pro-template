@@ -1,6 +1,6 @@
 import { assert } from "chai";
 
-import { oneToken, toBN, tokenBalance } from "../helpers";
+import { expectReverted, oneToken, toBN, tokenBalance } from "../helpers";
 import { PoolFixture, setupPool } from "./fixture";
 import { addRewards, claim, stake, unstake } from "./actions";
 
@@ -40,6 +40,14 @@ describe("04-rewards-without-a-loop", () => {
       (after[2] - before[2]).toString(),
       oneToken().muln(60).toString(),
     );
+  });
+
+  it("rejects adding rewards when nothing is staked", async () => {
+    await expectReverted(
+      { revertedWith: { message: "0x1772" } },
+      addRewards(env, oneToken().muln(10), []),
+    );
+    assert.equal((await tokenBalance(env.context, env.vault)).toString(), "0");
   });
 
   it("distributes rewards without remaining accounts and preserves small rewards on large stakes", async () => {
