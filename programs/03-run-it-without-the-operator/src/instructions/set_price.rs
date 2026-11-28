@@ -1,18 +1,67 @@
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::sysvar::instructions::{
+    load_current_index_checked, load_instruction_at_checked, ID as INSTRUCTIONS_SYSVAR_ID,
+};
 
-use crate::Config;
+use crate::{parse_ed25519, Config, RewardsError};
 
-/// Only the team's bot can write the price. While the bot runs, the protocol has a price.
+/// A caller supplies the oracle's signed (price, publish_time) update in the same transaction.
 #[derive(Accounts)]
 pub struct SetPrice<'info> {
-    pub bot: Signer<'info>,
-    #[account(mut, seeds = [b"config"], bump = config.bump, has_one = bot)]
+    pub caller: Signer<'info>,
+    #[account(mut, seeds = [b"config"], bump = config.bump)]
     pub config: Account<'info, Config>,
+    /// CHECK: constrained to the canonical instructions sysvar before it is read.
+    #[account(address = INSTRUCTIONS_SYSVAR_ID)]
+    pub instructions: UncheckedAccount<'info>,
 }
 
-pub fn set_price(ctx: Context<SetPrice>, price: u64) -> Result<()> {
+pub fn price_message(price: u64, publish_time: i64) -> Vec<u8> {
+    let mut message = Vec::with_capacity(16);
+    message.extend_from_slice(&price.to_le_bytes());
+    message.extend_from_slice(&publish_time.to_le_bytes());
+    message
+}
+
+pub fn set_price(ctx: Context<SetPrice>) -> Result<()> {
+    let instructions_account = ctx.accounts.instructions.to_account_info();
+    let current_index = load_current_index_checked(&instructions_account)
+        .map_err(|_| error!(RewardsError::MalformedEd25519))?;
+    require!(current_index > 0, RewardsError::NotEd25519);
+    let signature_check =
+        load_instruction_at_checked((current_index - 1) as usize, &instructions_account)
+            .map_err(|_| error!(RewardsError::MalformedEd25519))?;
+    let signed = parse_ed25519(&signature_check)?;
+    require_keys_eq!(
+        signed.pubkey,
+        ctx.accounts.config.oracle,
+        RewardsError::WrongOracle
+    );
+    require!(
+        signed.message.len() == 16,
+        RewardsError::MalformedPriceMessage
+    );
+
+    let mut price_bytes = [0u8; 8];
+    price_bytes.copy_from_slice(&signed.message[..8]);
+    let mut time_bytes = [0u8; 8];
+    time_bytes.copy_from_slice(&signed.message[8..]);
+    let price = u64::from_le_bytes(price_bytes);
+    let publish_time = i64::from_le_bytes(time_bytes);
+    require!(price > 0, RewardsError::InvalidPrice);
+
+    let now = Clock::get()?.unix_timestamp;
+    let age = now
+        .checked_sub(publish_time)
+        .ok_or(RewardsError::FuturePrice)?;
+    require!(age >= 0, RewardsError::FuturePrice);
+    require!(
+        age <= ctx.accounts.config.max_price_age,
+        RewardsError::StalePrice
+    );
+
     let config = &mut ctx.accounts.config;
     config.price = price;
-    config.price_time = Clock::get()?.unix_timestamp;
+    config.price_time = publish_time;
     Ok(())
 }

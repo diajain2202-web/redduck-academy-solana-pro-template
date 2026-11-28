@@ -24,8 +24,11 @@ pub struct Buy<'info> {
 pub fn buy(ctx: Context<Buy>, lamports: u64) -> Result<()> {
     let config = &ctx.accounts.config;
     let now = Clock::get()?.unix_timestamp;
+    let price_age = now
+        .checked_sub(config.price_time)
+        .ok_or(RewardsError::StalePrice)?;
     require!(
-        config.price > 0 && now - config.price_time <= config.max_price_age,
+        config.price > 0 && price_age >= 0 && price_age <= config.max_price_age,
         RewardsError::StalePrice
     );
     let tokens = (lamports as u128)
