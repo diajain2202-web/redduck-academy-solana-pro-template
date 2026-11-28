@@ -1,5 +1,5 @@
 import { assert } from "chai";
-import { Keypair, SystemProgram } from "@solana/web3.js";
+import { Keypair, LAMPORTS_PER_SOL, SystemProgram } from "@solana/web3.js";
 import {
   createAssociatedTokenAccountInstruction,
   getAssociatedTokenAddressSync,
@@ -23,6 +23,30 @@ import {
   treasuryTransfer,
 } from "./actions";
 
+const createFreshNonMember = async (env: MultisigFixture): Promise<Keypair> => {
+  const stranger = Keypair.generate();
+  await sendIxs(
+    env.context,
+    [env.payer],
+    SystemProgram.transfer({
+      fromPubkey: env.payer.publicKey,
+      toPubkey: stranger.publicKey,
+      lamports: LAMPORTS_PER_SOL,
+    }),
+  );
+
+  const memberKeys = env.members.map((m) => m.publicKey.toBase58());
+  assert.notInclude(memberKeys, stranger.publicKey.toBase58());
+
+  const config = await env.program.account.config.fetch(env.config);
+  const onChainMembers = config.members
+    .slice(0, config.memberCount)
+    .map((k) => k.toBase58());
+  assert.notInclude(onChainMembers, stranger.publicKey.toBase58());
+
+  return stranger;
+};
+
 describe("06-proposal-anyone-can-execute", () => {
   let env: MultisigFixture;
 
@@ -30,8 +54,9 @@ describe("06-proposal-anyone-can-execute", () => {
     env = await setupMultisig();
   });
 
-  it("lets a non-member wallet execute an approved proposal with the vault PDA signing", async () => {
+  it("lets a freshly generated non-member execute an approved proposal with the vault PDA signing", async () => {
     const [admin, bob] = env.members;
+    const stranger = await createFreshNonMember(env);
     const bobTokens = env.memberTokens(bob.publicKey);
     const transfer = treasuryTransfer(env, bobTokens, oneToken().muln(50));
 
@@ -40,8 +65,7 @@ describe("06-proposal-anyone-can-execute", () => {
     await approve(env, 1, bob);
 
     const before = await tokenBalance(env.context, bobTokens);
-    // `env.stranger` is neither the admin nor a member
-    await execute(env, 1, env.stranger, transfer);
+    await execute(env, 1, stranger, transfer);
     const after = await tokenBalance(env.context, bobTokens);
 
     assert.equal((after - before).toString(), oneToken().muln(50).toString());
@@ -51,6 +75,7 @@ describe("06-proposal-anyone-can-execute", () => {
 
   it("refuses execution when approvals are below the threshold", async () => {
     const [admin, bob] = env.members;
+    const stranger = await createFreshNonMember(env);
     const bobTokens = env.memberTokens(bob.publicKey);
     const transfer = treasuryTransfer(env, bobTokens, oneToken().muln(25));
 
@@ -59,13 +84,14 @@ describe("06-proposal-anyone-can-execute", () => {
 
     await expectReverted(
       { revertedWith: { message: "0x1774" } },
-      execute(env, 2, env.stranger, transfer),
+      execute(env, 2, stranger, transfer),
     );
     assert.equal((await tokenBalance(env.context, bobTokens)).toString(), "0");
   });
 
   it("refuses executing the same proposal a second time", async () => {
     const [admin, bob] = env.members;
+    const stranger = await createFreshNonMember(env);
     const bobTokens = env.memberTokens(bob.publicKey);
     const transfer = treasuryTransfer(env, bobTokens, oneToken().muln(10));
 
@@ -73,7 +99,7 @@ describe("06-proposal-anyone-can-execute", () => {
     await approve(env, 3, admin);
     await approve(env, 3, bob);
 
-    await execute(env, 3, env.stranger, transfer);
+    await execute(env, 3, stranger, transfer);
     assert.equal(
       (await tokenBalance(env.context, bobTokens)).toString(),
       oneToken().muln(10).toString(),
@@ -82,7 +108,7 @@ describe("06-proposal-anyone-can-execute", () => {
     // Second execution fails with AlreadyExecuted (0x1775)
     await expectReverted(
       { revertedWith: { message: "0x1775" } },
-      execute(env, 3, env.stranger, transfer),
+      execute(env, 3, stranger, transfer),
     );
     assert.equal(
       (await tokenBalance(env.context, bobTokens)).toString(),
@@ -92,6 +118,7 @@ describe("06-proposal-anyone-can-execute", () => {
 
   it("refuses execution when the passed accounts or target program do not match the stored proposal", async () => {
     const [admin, bob] = env.members;
+    const stranger = await createFreshNonMember(env);
     const bobTokens = env.memberTokens(bob.publicKey);
     const transfer = treasuryTransfer(env, bobTokens, oneToken().muln(40));
 
@@ -125,7 +152,7 @@ describe("06-proposal-anyone-can-execute", () => {
     ];
     await expectReverted(
       { revertedWith: { message: "0x1776" } },
-      execute(env, 4, env.stranger, transfer, swappedDest),
+      execute(env, 4, stranger, transfer, swappedDest),
     );
 
     // 2. Changed writability flag -> AccountMismatch (0x1776)
@@ -137,7 +164,7 @@ describe("06-proposal-anyone-can-execute", () => {
     ];
     await expectReverted(
       { revertedWith: { message: "0x1776" } },
-      execute(env, 4, env.stranger, transfer, wrongWritable),
+      execute(env, 4, stranger, transfer, wrongWritable),
     );
 
     // 3. Wrong target program -> AccountMismatch (0x1776)
@@ -149,11 +176,11 @@ describe("06-proposal-anyone-can-execute", () => {
     ];
     await expectReverted(
       { revertedWith: { message: "0x1776" } },
-      execute(env, 4, env.stranger, transfer, wrongProgram),
+      execute(env, 4, stranger, transfer, wrongProgram),
     );
 
     // Original accounts still execute cleanly
-    await execute(env, 4, env.stranger, transfer);
+    await execute(env, 4, stranger, transfer);
     assert.equal(
       (await tokenBalance(env.context, bobTokens)).toString(),
       oneToken().muln(40).toString(),
@@ -162,6 +189,7 @@ describe("06-proposal-anyone-can-execute", () => {
 
   it("allows members to cancel before expiry and anyone to close after expiry, returning rent", async () => {
     const [, bob, carol] = env.members;
+    const stranger = await createFreshNonMember(env);
     const bobTokens = env.memberTokens(bob.publicKey);
     const transfer = treasuryTransfer(env, bobTokens, oneToken().muln(15));
 
@@ -169,7 +197,7 @@ describe("06-proposal-anyone-can-execute", () => {
     await createProposal(env, 5, bob, transfer, 3600);
     await expectReverted(
       { revertedWith: { message: "0x1778" } },
-      cancel(env, 5, env.stranger),
+      cancel(env, 5, stranger),
     );
 
     const carolLamportsBefore = (
@@ -196,20 +224,20 @@ describe("06-proposal-anyone-can-execute", () => {
     // Executing past expiry is refused with ProposalExpired (0x1777)
     await expectReverted(
       { revertedWith: { message: "0x1777" } },
-      execute(env, 6, env.stranger, transfer),
+      execute(env, 6, stranger, transfer),
     );
 
     // Anyone (`stranger`) can close the expired proposal and recover its rent
     const strangerLamportsBefore = (
-      await env.context.banksClient.getAccount(env.stranger.publicKey)
+      await env.context.banksClient.getAccount(stranger.publicKey)
     )!.lamports;
-    await cancel(env, 6, env.stranger);
+    await cancel(env, 6, stranger);
     const closedProposal6 = await env.context.banksClient.getAccount(
       env.proposal(6),
     );
     assert.isNull(closedProposal6);
     const strangerLamportsAfter = (
-      await env.context.banksClient.getAccount(env.stranger.publicKey)
+      await env.context.banksClient.getAccount(stranger.publicKey)
     )!.lamports;
     assert.isAbove(strangerLamportsAfter, strangerLamportsBefore);
   });
